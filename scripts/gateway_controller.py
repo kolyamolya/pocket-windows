@@ -342,7 +342,11 @@ def wait_requested_gateway_exit(process, qmp, report, save):
             if report['status'] != 'shutdown-unconfirmed':
                 report.update(status='shutdown-unconfirmed', error='SHUTDOWN_UNCONFIRMED')
                 save()
-        time.sleep(SHUTDOWN_RETRY_INTERVAL)
+        try:
+            process.wait(timeout=SHUTDOWN_RETRY_INTERVAL)
+            break
+        except subprocess.TimeoutExpired:
+            pass
         if process.poll() is None and time.monotonic() < deadline:
             report['shutdown_retry_count'] += 1
             try:
@@ -608,7 +612,12 @@ def run(root, profile_id=None, test_only=False, *, store=None, stop_after_ready=
                                 report['guest_shutdown'] = any(e['event'] == 'SHUTDOWN'
                                     and e['data'].get('guest') is True and e['data'].get('reason') == 'guest-shutdown'
                                     for e in qmp.events)
-                            report.update(status='reconnecting' if report.get('refresh_requested') else 'exited',
+                            refreshing = (report.get('refresh_requested') is True
+                                          and not report.get('stop_requested')
+                                          and report.get('guest_shutdown') is True
+                                          and process.returncode == 0
+                                          and not report.get('error'))
+                            report.update(status='reconnecting' if refreshing else 'exited',
                                           exit_code=process.returncode, network_verified=False)
                             save()
                 finally:

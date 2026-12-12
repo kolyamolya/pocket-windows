@@ -503,9 +503,14 @@ def refresh_gateway_record(root, record, state):
     if state.get('status') not in ('reconnecting', 'starting', 'stopping', 'shutdown-unconfirmed'):
         return False
     if state['generation'] == previous:
-        return (same_identity(identity, record['process']) and state.get('refresh_requested') is True
-                and state.get('guest_shutdown') is True and type(state.get('exit_code')) is int
-                and state['exit_code'] == 0 and not state.get('error'))
+        if (same_identity(identity, record['process']) and state.get('refresh_requested') is True
+                and not state.get('error') and not state.get('stop_requested')):
+            if (state.get('status') == 'stopping'
+                    and 'exit_code' not in state and 'guest_shutdown' not in state):
+                return True
+            return (state.get('guest_shutdown') is True and type(state.get('exit_code')) is int
+                    and state['exit_code'] == 0)
+        return False
     return gateway_refresh_proof_valid(root, state['previous_generations'][previous - 1], record['process'], previous)
 
 

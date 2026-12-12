@@ -66,6 +66,35 @@ class GatewayOwnershipTests(unittest.TestCase):
             self.assertTrue(runtime.request_powerdown(self.root,self.record))
         self.assertEqual(write.call_args.args[1],{'action':'powerdown'})
 
+    def test_stopping_refresh_gap_remains_owned_until_exit_proof_is_published(self):
+        self.state = dict(self.old, status='stopping', refresh_requested=True)
+        self.save()
+        self.assertTrue(runtime.record_live(self.root, self.record))
+        self.assertFalse(runtime.gateway_ready(self.root, self.record))
+        with mock.patch.object(runtime, 'engine_processes', return_value={}):
+            current = runtime.discover_guests(self.root)
+        self.assertIn('gateway', current)
+        self.assertEqual(current['gateway']['process'], self.first)
+
+    def test_stopping_refresh_gap_rejects_stop_error_exit_result_or_dead_controller(self):
+        cases = (
+            ('missing-refresh-flag', {'status': 'stopping'}, True),
+            ('stop-requested', {'status': 'stopping', 'refresh_requested': True, 'stop_requested': True}, True),
+            ('error-set', {'status': 'stopping', 'refresh_requested': True, 'error': 'CONTROLLER_FAILED'}, True),
+            ('nonzero-exit', {'status': 'stopping', 'refresh_requested': True, 'exit_code': 1}, True),
+            ('unconfirmed-shutdown', {'status': 'stopping', 'refresh_requested': True, 'guest_shutdown': False}, True),
+            ('dead-controller', {'status': 'stopping', 'refresh_requested': True}, False),
+        )
+        for name, updates, controller_alive in cases:
+            with self.subTest(name=name):
+                self.processes[900] = self.owner
+                if not controller_alive:
+                    self.processes.pop(900)
+                self.state = dict(self.old, **updates)
+                self.save()
+                record = runtime.state_record(self.path, self.old, self.first)
+                self.assertFalse(runtime.record_live(self.root, record))
+
     def test_pre_vm_next_generation_gap_uses_previous_proof(self):
         self.state.update(status='reconnecting',process=self.first,pid=100,refresh_proof=self.proof)
         self.save()
@@ -189,7 +218,7 @@ class GatewayRefreshFlowTests(unittest.TestCase):
                 value = SimpleNamespace(pid=100+len(children),returncode=None,stderr=SimpleNamespace(buffer=io.BytesIO()),
                                         poll=lambda:None,wait=lambda:0)
                 value.poll = lambda:value.returncode
-                value.wait = lambda:setattr(value,'returncode',0) or 0
+                value.wait = lambda timeout=None: setattr(value, 'returncode', 0) or 0
                 children.append(value)
                 return value
             spawn.side_effect = child
@@ -237,6 +266,8 @@ class GatewayRefreshFlowTests(unittest.TestCase):
             if replaced:
                 self.assertEqual(state['previous_generations'][0]['reason'],'connection-refresh')
             self.assertTrue(state['overlay_removed'])
+            if unproved_exit:
+                self.assertEqual(state['status'], 'exited')
             self.assertNotIn('profile',state)
 
 

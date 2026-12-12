@@ -211,15 +211,24 @@ class GatewayControllerTests(unittest.TestCase):
             if qmp_error:
                 raise RuntimeError('QMP unavailable')
 
-        def sleep(seconds):
-            clock[0] += seconds
-            self.assertLess(clock[0], exit_at + 10, 'Watchdog did not observe guest exit')
+        def wait(timeout=None):
+            if timeout is None:
+                clock[0] = max(clock[0], exit_at)
+                return 0
+            if clock[0] + timeout < exit_at:
+                clock[0] += timeout
+                self.assertLess(clock[0], exit_at + 10, 'Watchdog did not observe guest exit')
+                raise controller.subprocess.TimeoutExpired('fixture', timeout)
+            clock[0] = max(clock[0], exit_at)
+            return 0
 
+        process.wait.side_effect = wait
         with mock.patch.object(controller.time, 'monotonic', side_effect=lambda: clock[0]), \
-                mock.patch.object(controller.time, 'sleep', side_effect=sleep):
+                mock.patch.object(controller.time, 'sleep') as sleep:
             controller.wait_requested_gateway_exit(process, mock.Mock(command=command, events=[]), report,
                 lambda: snapshots.append((clock[0], dict(report))))
-        process.wait.assert_called_once_with()
+        sleep.assert_not_called()
+        self.assertEqual(process.wait.call_args_list[-1], mock.call())
         process.terminate.assert_not_called()
         process.kill.assert_not_called()
         self.assertEqual(report['pid'], 123)
@@ -246,6 +255,35 @@ class GatewayControllerTests(unittest.TestCase):
         self.assertNotIn('error', report)
         self.assertEqual([name for _, name, _ in commands].count('system_powerdown'), 1)
         self.assertEqual(report['shutdown_retry_count'], 0)
+
+    def test_requested_shutdown_wakes_immediately_when_guest_exits_mid_interval(self):
+        clock, exit_at = [0], 1
+        process = mock.Mock()
+        process.poll.side_effect = lambda: 0 if clock[0] >= exit_at else None
+
+        def wait(timeout=None):
+            if timeout is None:
+                clock[0] = max(clock[0], exit_at)
+                return 0
+            if clock[0] + timeout < exit_at:
+                clock[0] += timeout
+                raise controller.subprocess.TimeoutExpired('fixture', timeout)
+            clock[0] = max(clock[0], exit_at)
+            return 0
+
+        process.wait.side_effect = wait
+        report = {'status': 'running', 'network_verified': True}
+        commands = []
+        qmp = mock.Mock(command=lambda name, parameters=None: commands.append((clock[0], name)), events=[])
+        with mock.patch.object(controller.time, 'monotonic', side_effect=lambda: clock[0]), \
+                mock.patch.object(controller.time, 'sleep') as sleep:
+            controller.wait_requested_gateway_exit(process, qmp, report, lambda: None)
+        self.assertEqual(clock[0], 1)
+        self.assertEqual(process.wait.call_args_list, [mock.call(timeout=controller.SHUTDOWN_RETRY_INTERVAL), mock.call()])
+        sleep.assert_not_called()
+        self.assertEqual([name for _, name in commands].count('system_powerdown'), 1)
+        self.assertEqual(report['shutdown_retry_count'], 0)
+        self.assertNotIn('error', report)
 
     def test_requested_shutdown_lost_qmp_still_closes_both_links_and_retains_guest(self):
         report, snapshots, commands = self.requested_stop(135, qmp_error=True)
