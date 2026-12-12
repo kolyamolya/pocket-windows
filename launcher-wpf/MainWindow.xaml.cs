@@ -127,7 +127,7 @@ namespace WindowsClaude.Launcher
                     }
                     catch (Exception) { Application.Current.Shutdown(1); return; }
                 }
-                StartLifecycle(); StartShopNudge(); await RunAction("diagnose", false); StartUpdateCheck();
+                StartLifecycle(); await RunAction("diagnose", false); StartUpdateCheck();
             };
             Closing += OnClosing;
         }
@@ -792,7 +792,7 @@ namespace WindowsClaude.Launcher
                 var connection = Child(result, "connection");
                 var selected = Child(connection, "selected_profile");
                 string lastFailure = Text(startup, "gateway_error_message", "");
-                if (selected == null) { ConnectionValue.Text = "Добавить подключение"; ConnectionDetail.Text = "Вставь ссылку от своего Proxy или купи ниже"; ProxyPrice.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0.55, TimeSpan.FromSeconds(1.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } }); }
+                if (selected == null) { ConnectionValue.Text = "Добавить подключение"; ConnectionDetail.Text = "Вставь ссылку или введи параметры подключения"; }
                 else
                 {
                     string protocol = Text(selected, "protocol", ""); protocol = protocol == "hysteria2" ? "Hysteria2" : protocol.ToUpperInvariant();
@@ -800,7 +800,6 @@ namespace WindowsClaude.Launcher
                     ConnectionDetail.Text = protocol + ", " + (Flag(selected, "needs_correction") ? "нужно исправить адрес" : Flag(selected, "needs_credentials") ? "нужно ввести пароль заново" : Flag(connection, "verified") ? "подключено и проверено" : lastFailure.Length > 0 ? "последний запуск не удался" : "проверится при запуске")
                         + Environment.NewLine + (Text(selected, "protocol", "") == "hysteria2" ? "TCP и UDP. Интернет: только IPv4." : "Только TCP. Интернет: только IPv4.");
                     ConnectionDetail.ToolTip = (lastFailure.Length > 0 && !Flag(connection, "verified") ? lastFailure + Environment.NewLine : "") + "Внешний IPv6 недоступен. Локальная сеть Windows сохраняет IPv6. Для программ с UDP выбери Hysteria2.";
-                    ProxyPrice.BeginAnimation(OpacityProperty, null); ProxyPrice.Opacity = 1;
                 }
             }
             else
@@ -996,29 +995,6 @@ namespace WindowsClaude.Launcher
 
         static string FormatGiB(int mib) { return ((decimal)mib / 1024).ToString("0.######", CultureInfo.CurrentCulture); }
 
-        // ---------- Offers: Proxy and Claude Pro are bought in the Telegram bot; until the bot exists the link leads to the seller ----------
-        const string ContactUrl = "https://t.me/Daniil_Simples";
-        
-        void OnBuyProxy(object sender, RoutedEventArgs e) { OpenContact("Хочу купить Proxy за 900 ₽"); }
-        void OnClaude(object sender, RoutedEventArgs e) { OpenContact("Хочу купить Claude Pro за 2 100 ₽"); }
-        // t.me opens the chat with the message already typed in; a bot takes the same idea as ?start=<code>.
-        // Every 5 seconds the shop group lifts by a pixel or two, barely there, so it only seems to have moved; it never grows, because the page clips at its edge.
-        void StartShopNudge()
-        {
-            var scale = new ScaleTransform(1, 1); var lift = new TranslateTransform();
-            var group = new TransformGroup(); group.Children.Add(scale); group.Children.Add(lift); ShopGroup.RenderTransform = group;
-            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            timer.Tick += delegate
-            {
-                if (!ShopGroup.IsVisible || ShopGroup.IsMouseOver || SheetHost.Visibility == Visibility.Visible) return;
-                var up = new DoubleAnimationUsingKeyFrames();
-                up.KeyFrames.Add(new EasingDoubleKeyFrame(-1.5, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(700)), ease));
-                up.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1500)), ease));
-                lift.BeginAnimation(TranslateTransform.YProperty, up);
-            };
-            timer.Start();
-        }
         // ---------- Updates from GitHub Releases ----------
         AppUpdate.Offer updateOffer;
         bool updating, checkingUpdate, updateHandedOff, closeAfterUpdateCancel;
@@ -1189,12 +1165,6 @@ namespace WindowsClaude.Launcher
                     if (closeAfterUpdateCancel) Close();
                 }
             }
-        }
-
-        static void OpenContact(string message)
-        {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ContactUrl + "?text=" + Uri.EscapeDataString(message)) { UseShellExecute = true }); }
-            catch (Exception) { System.Windows.MessageBox.Show("Не удалось открыть Telegram. Ссылка на бота: " + ContactUrl, "Pocket Windows"); }
         }
 
         // ---------- Lifecycle, tray, polling ----------
